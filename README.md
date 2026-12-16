@@ -14,6 +14,10 @@ python3 server.py
 Then open http://localhost:8790 (or `http://localhost:8790/#/MSFT/overview` for a specific ticker).
 No dependencies: Python 3.9+ standard library only. Press `/` to jump to the search box.
 
+The interface is available in **English and Romanian**: use the RO / EN switch in the top-right corner
+(the choice is remembered; first visit follows the browser language). Company descriptions come from
+Romanian Wikipedia when an article exists.
+
 ## Tabs
 
 | Tab | What it shows | Source |

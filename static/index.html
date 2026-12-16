@@ -9,12 +9,15 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><span class="logo"></span>Fundamentals Explorer</div>
+  <div class="brand"><span class="logo"></span><span data-i18n="Fundamentals Explorer">Fundamentals Explorer</span></div>
   <div class="search">
-    <input id="search" type="text" placeholder="Search ticker or company (e.g. AAPL, Coca-Cola)" autocomplete="off" spellcheck="false">
+    <input id="search" type="text" data-i18n-ph="Search ticker or company (e.g. AAPL, Coca-Cola)" placeholder="Search ticker or company (e.g. AAPL, Coca-Cola)" autocomplete="off" spellcheck="false">
     <div id="suggest" class="suggest hidden"></div>
   </div>
   <div class="top-right" id="asof"></div>
+  <div class="seg lang" id="lang" role="group" aria-label="Language / Limba">
+    <button data-lang="ro" title="Română">RO</button><button data-lang="en" title="English">EN</button>
+  </div>
 </header>
 
 <section class="quotebar" id="quotebar">
@@ -27,14 +30,15 @@
 
 <nav class="tabs" id="tabs"></nav>
 
-<main id="view"><div class="loading">Loading…</div></main>
+<main id="view"><div class="loading" data-i18n="Loading…">Loading…</div></main>
 
-<footer class="foot">
+<footer class="foot" data-i18n="FOOTER">
   Data: SEC EDGAR (financial statements, filings, profile), Yahoo Finance (prices, dividends), Wikipedia (descriptions).
   Ratios are computed from reported filings. For research only. Not investment advice.
 </footer>
 
 <div id="tooltip" class="tooltip hidden"></div>
+<script src="i18n.js"></script>
 <script src="charts.js"></script>
 <script src="app.js"></script>
 </body>

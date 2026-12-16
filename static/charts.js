@@ -37,9 +37,10 @@
 
   function fmtDate(ts, span) {
     const d = new Date(ts * 1000);
-    if (span < 3 * 86400) return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    if (span < 400 * 86400) return d.toLocaleDateString([], { month: "short", day: "numeric" });
-    return d.toLocaleDateString([], { month: "short", year: "2-digit" });
+    const loc = window.FE_LOCALE || [];
+    if (span < 3 * 86400) return d.toLocaleTimeString(loc, { hour: "2-digit", minute: "2-digit" });
+    if (span < 400 * 86400) return d.toLocaleDateString(loc, { month: "short", day: "numeric" });
+    return d.toLocaleDateString(loc, { month: "short", year: "2-digit" });
   }
 
   /* Line chart.
@@ -51,7 +52,7 @@
     const m = { t: 10, r: 12, b: 24, l: opts.yWidth || 56 };
     const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, height: H }, container);
     const series = opts.series.filter(s => s.points.some(p => p[1] != null));
-    if (!series.length) { container.innerHTML = '<div class="muted small" style="padding:30px;text-align:center">No data</div>'; return; }
+    if (!series.length) { container.innerHTML = `<div class="muted small" style="padding:30px;text-align:center">${window.FE_T ? window.FE_T("No data") : "No data"}</div>`; return; }
     const xs = series.flatMap(s => s.points.map(p => p[0]));
     const ys = series.flatMap(s => s.points.filter(p => p[1] != null).map(p => p[1]));
     let xmin = Math.min(...xs), xmax = Math.max(...xs);
@@ -123,7 +124,7 @@
         if (!best) return;
         dots[i].setAttribute("cx", X(best[0])); dots[i].setAttribute("cy", Y(best[1])); dots[i].setAttribute("visibility", "visible");
         cross.setAttribute("x1", X(best[0])); cross.setAttribute("x2", X(best[0])); cross.setAttribute("visibility", "visible");
-        title = opts.xType === "cat" ? opts.categories[best[0]] : new Date(best[0] * 1000).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+        title = opts.xType === "cat" ? opts.categories[best[0]] : new Date(best[0] * 1000).toLocaleDateString(window.FE_LOCALE || [], { year: "numeric", month: "short", day: "numeric" });
         rows += `<div class="r"><span><i style="background:${s.color}"></i>${s.name}</span><b>${(s.fmt || opts.tipFmt || yFmt)(best[1])}</b></div>`;
       });
       showTip(evt, `<div class="t">${title}</div>${rows}`);
@@ -139,7 +140,7 @@
     const m = { t: 10, r: 8, b: 24, l: opts.yWidth || 56 };
     const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, height: H }, container);
     const vals = opts.series.flatMap(s => s.values.filter(v => v != null));
-    if (!vals.length) { container.innerHTML = '<div class="muted small" style="padding:30px;text-align:center">No data</div>'; return; }
+    if (!vals.length) { container.innerHTML = `<div class="muted small" style="padding:30px;text-align:center">${window.FE_T ? window.FE_T("No data") : "No data"}</div>`; return; }
     const ticks = niceTicks(Math.min(0, ...vals), Math.max(0, ...vals), 4);
     const ymin = ticks[0], ymax = ticks[ticks.length - 1];
     const Y = v => m.t + (1 - (v - ymin) / (ymax - ymin)) * (H - m.t - m.b);

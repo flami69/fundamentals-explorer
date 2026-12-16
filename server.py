@@ -571,7 +571,25 @@ def wiki_summary(ticker, name):
         return None
     return {"title": summ.get("title"), "extract": summ.get("extract"),
             "url": summ.get("content_urls", {}).get("desktop", {}).get("page"),
-            "thumbnail": (summ.get("thumbnail") or {}).get("source")}
+            "thumbnail": (summ.get("thumbnail") or {}).get("source"),
+            "ro": safe(lambda: _wiki_ro(summ.get("title") or title))}
+
+
+def _wiki_ro(en_title):
+    """Romanian Wikipedia summary for the same article, if one exists."""
+    ll = fetch_json("https://en.wikipedia.org/w/api.php?action=query&prop=langlinks&lllang=ro&format=json&titles="
+                    + urllib.parse.quote(en_title), 86400 * 7, ua=WIKI_UA)
+    for page in ll.get("query", {}).get("pages", {}).values():
+        for link in page.get("langlinks", []):
+            ro_title = link.get("*")
+            if not ro_title:
+                continue
+            summ = fetch_json("https://ro.wikipedia.org/api/rest_v1/page/summary/"
+                              + urllib.parse.quote(ro_title.replace(" ", "_")), 86400 * 7, ua=WIKI_UA)
+            if summ.get("extract") and summ.get("type") != "disambiguation":
+                return {"title": summ.get("title"), "extract": summ.get("extract"),
+                        "url": summ.get("content_urls", {}).get("desktop", {}).get("page")}
+    return None
 
 
 FORM_LABELS = {
