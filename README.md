@@ -47,6 +47,8 @@ For research only. Not investment advice.
 
 ## Deploy online (Render, free)
 
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/flami69/fundamentals-explorer)
+
 The repo includes `render.yaml`. On https://render.com: **New → Blueprint**, pick this GitHub repo and
 confirm. Render installs nothing extra (standard library only) and starts `python3 server.py`.
 Optionally set `SEC_USER_AGENT` to `"Your Name your@email"` in the service's Environment settings.
