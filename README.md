@@ -45,11 +45,10 @@ No dependencies: Python 3.9+ standard library only. Press `/` to jump to the sea
 
 For research only. Not investment advice.
 
-## Deploy online (Render, free)
+## Deploy online (Vercel)
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/flami69/fundamentals-explorer)
-
-The repo includes `render.yaml`. On https://render.com: **New → Blueprint**, pick this GitHub repo and
-confirm. Render installs nothing extra (standard library only) and starts `python3 server.py`.
-Optionally set `SEC_USER_AGENT` to `"Your Name your@email"` in the service's Environment settings.
-Free instances sleep after ~15 minutes idle, so the first visit after a pause takes ~30–60 seconds.
+The repo is set up for Vercel: `vercel.json` serves `static/` as the site and runs the API
+(`/api/...`) as one Python serverless function (`api/index.py`, which uses `server.py`).
+Import the GitHub repo at https://vercel.com/new and deploy with the default settings; every push to
+`main` redeploys. Optionally set `SEC_USER_AGENT` to `"Your Name your@email"` under
+Project → Settings → Environment Variables.

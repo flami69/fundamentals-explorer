@@ -27,7 +27,8 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(ROOT, "static")
-CACHE_DIR = os.path.join(ROOT, ".cache")
+# serverless hosts (Vercel) only allow writing to /tmp
+CACHE_DIR = os.path.join("/tmp" if os.environ.get("VERCEL") else ROOT, ".cache")
 PORT = int(os.environ.get("PORT", "8790"))
 SEC_UA = os.environ.get("SEC_USER_AGENT", "FundamentalsExplorer/1.0 personal-research admin@example.org")
 WEB_UA = "Mozilla/5.0"
@@ -850,7 +851,8 @@ class Handler(SimpleHTTPRequestHandler):
             body = gzip.compress(body)
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Cache-Control", "no-store")
+        # let a CDN (Vercel) cache good answers for 10 min; that also spares the data sources
+        self.send_header("Cache-Control", "public, s-maxage=600, stale-while-revalidate=3600" if code == 200 else "no-store")
         if gz:
             self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Length", str(len(body)))
