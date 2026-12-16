@@ -1,0 +1,660 @@
+/* Fundamentals Explorer front end */
+(function () {
+  "use strict";
+  const $ = (s, r = document) => r.querySelector(s);
+  const view = $("#view");
+  const C = { blue: "#3b82f6", green: "#22c55e", amber: "#f5a524", violet: "#a78bfa", teal: "#2dd4bf", red: "#f05252", pink: "#f472b6", gray: "#94a3b8" };
+  const PALETTE = [C.blue, C.amber, C.teal, C.violet, C.pink, C.green, C.gray, C.red];
+
+  const TABS = [
+    ["overview", "Overview"], ["profile", "Company Profile"], ["ratios", "Key Ratios"], ["financials", "Financials"],
+    ["dividends", "Dividends"], ["ownership", "Ownership"], ["compare", "Industry Comparison"],
+    ["trends", "Historical Trends"], ["reports", "News & Reports"], ["calendar", "Calendar"],
+  ];
+
+  const S = {
+    ticker: null, tab: "overview", data: null, peers: {}, peerList: [],
+    finPeriod: "annual", finStmt: "income", finRow: "revenue",
+    trendPeriod: "annual", trendMetrics: ["revenue", "netIncome"], priceRange: "1y", priceCache: {},
+    compareMetric: "netMargin", reportFilter: "all", reportQuery: "",
+  };
+
+  // ------------------------------------------------------------------ formatting
+  const isNum = v => typeof v === "number" && isFinite(v);
+  function money(v, dec) {
+    if (!isNum(v)) return "—";
+    const a = Math.abs(v), s = v < 0 ? "-" : "";
+    if (a >= 1e12) return s + (a / 1e12).toFixed(dec ?? 2) + "T";
+    if (a >= 1e9) return s + (a / 1e9).toFixed(dec ?? 2) + "B";
+    if (a >= 1e6) return s + (a / 1e6).toFixed(dec ?? 1) + "M";
+    if (a >= 1e3) return s + (a / 1e3).toFixed(dec ?? 1) + "K";
+    return s + a.toFixed(dec ?? 2);
+  }
+  const millions = v => isNum(v) ? (v / 1e6).toLocaleString(undefined, { maximumFractionDigits: 0 }) : "—";
+  const pct = (v, d = 1) => isNum(v) ? (v * 100).toFixed(d) + "%" : "—";
+  const mult = v => isNum(v) ? v.toFixed(2) + "x" : "—";
+  const num = (v, d = 2) => isNum(v) ? v.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d }) : "—";
+  const price = v => isNum(v) ? v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "—";
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const FMT = { pct, x: mult, money, num, price, millions };
+  const fmt = (kind, v) => (FMT[kind] || num)(v);
+
+  function fyLabel(end) {
+    const d = new Date(end + "T00:00:00");
+    const y = d.getMonth() === 0 ? d.getFullYear() - 1 : d.getFullYear();
+    return "FY" + y;
+  }
+  const qLabel = end => new Date(end + "T00:00:00").toLocaleDateString("en-US", { month: "short", year: "numeric" });
+  const periodLabel = (end, p) => p === "annual" ? fyLabel(end) : qLabel(end);
+  const fmtDate = d => d ? new Date(d + "T00:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—";
+  const title = s => String(s || "").toLowerCase().replace(/\b([a-z])/g, c => c.toUpperCase());
+
+  // ------------------------------------------------------------------ api
+  async function api(path) {
+    const r = await fetch(path);
+    const j = await r.json().catch(() => ({ error: "Bad response" }));
+    if (!r.ok || j.error) throw new Error(j.error || "Request failed");
+    return j;
+  }
+
+  // ------------------------------------------------------------------ metrics catalogue
+  // [key, label, format, source, higherIsBetter]
+  const RATIO_GROUPS = [
+    ["Valuation", [
+      ["peTTM", "P/E (TTM)", "x", "val", false], ["psTTM", "Price / Sales", "x", "val", false],
+      ["pb", "Price / Book", "x", "val", false], ["pFcf", "Price / Free Cash Flow", "x", "val", false],
+      ["evEbitda", "EV / EBITDA", "x", "val", false], ["evSales", "EV / Sales", "x", "val", false],
+      ["fcfYield", "Free Cash Flow Yield", "pct", "val", true], ["divYield", "Dividend Yield (TTM)", "pct", "div", true]]],
+    ["Profitability", [
+      ["grossMargin", "Gross Margin", "pct", "ratio", true], ["operatingMargin", "Operating Margin", "pct", "ratio", true],
+      ["netMargin", "Net Margin", "pct", "ratio", true], ["fcfMargin", "Free Cash Flow Margin", "pct", "ratio", true],
+      ["roe", "Return on Equity", "pct", "ratio", true], ["roa", "Return on Assets", "pct", "ratio", true],
+      ["roic", "Return on Invested Capital", "pct", "ratio", true]]],
+    ["Growth (YoY)", [
+      ["revenueGrowth", "Revenue Growth", "pct", "ratio", true], ["epsGrowth", "EPS Growth", "pct", "ratio", true],
+      ["netIncomeGrowth", "Net Income Growth", "pct", "ratio", true]]],
+    ["Financial Health", [
+      ["currentRatio", "Current Ratio", "num", "ratio", true], ["quickRatio", "Quick Ratio", "num", "ratio", true],
+      ["debtToEquity", "Debt / Equity", "num", "ratio", false], ["interestCoverage", "Interest Coverage", "x", "ratio", true]]],
+    ["Efficiency", [
+      ["assetTurnover", "Asset Turnover", "num", "ratio", true], ["effectiveTaxRate", "Effective Tax Rate", "pct", "ratio", false],
+      ["payoutRatio", "Payout Ratio", "pct", "ratio", null]]],
+    ["Per Share", [
+      ["epsTTM", "EPS (TTM, diluted)", "price", "val", true], ["bookValuePerShare", "Book Value / Share", "price", "val", true],
+      ["cashFlowPerShare", "Operating Cash Flow / Share", "price", "val", true], ["revenuePerShare", "Revenue / Share", "price", "val", true]]],
+  ];
+  const METRIC = {};
+  RATIO_GROUPS.forEach(([, items]) => items.forEach(i => METRIC[i[0]] = i));
+
+  function metricOf(d, key) {
+    const m = METRIC[key];
+    if (!m) return null;
+    if (m[3] === "val") return d.valuation ? d.valuation[key] : null;
+    if (m[3] === "div") return d.dividendYield !== undefined ? d.dividendYield : d.dividends?.yieldTTM;
+    return d.ratios?.ttm ? d.ratios.ttm[key] : d.ratios?.[key];
+  }
+  function peerMedian(key) {
+    const vals = S.peerList.map(t => S.peers[t]).filter(p => p && !p.error && !p.loading).map(p => metricOf(p, key)).filter(isNum).sort((a, b) => a - b);
+    if (!vals.length) return null;
+    const mid = Math.floor(vals.length / 2);
+    return vals.length % 2 ? vals[mid] : (vals[mid - 1] + vals[mid]) / 2;
+  }
+
+  // price on or before a date, from the daily series
+  function priceAt(dateStr) {
+    const pts = S.data?.quote?.points;
+    if (!pts?.length) return null;
+    const ts = new Date(dateStr + "T23:59:59Z").getTime() / 1000;
+    let lo = 0, hi = pts.length - 1, ans = null;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (pts[mid][0] <= ts) { ans = pts[mid][1]; lo = mid + 1; } else hi = mid - 1; }
+    if (ans != null && ts - pts[0][0] < 0) return null;
+    return ans;
+  }
+  // historical valuation per annual period
+  function valuationHistory(key) {
+    const d = S.data;
+    return d.statements.annual.map(r => {
+      const p = priceAt(r.end);
+      if (!p) return null;
+      const sh = r.sharesDiluted;
+      if (key === "peTTM") return r.epsDiluted > 0 ? p / r.epsDiluted : null;
+      if (key === "psTTM") return sh && r.revenue ? p * sh / r.revenue : null;
+      if (key === "pb") return sh && r.equity > 0 ? p / (r.equity / sh) : null;
+      if (key === "pFcf") return sh && r.fcf > 0 ? p * sh / r.fcf : null;
+      if (key === "fcfYield") return sh && r.fcf ? r.fcf / (p * sh) : null;
+      if (key === "evEbitda") return sh && r.ebitda > 0 ? (p * sh + (r.totalDebt || 0) - (r.cash || 0) - (r.shortInvestments || 0)) / r.ebitda : null;
+      if (key === "evSales") return sh && r.revenue ? (p * sh + (r.totalDebt || 0) - (r.cash || 0) - (r.shortInvestments || 0)) / r.revenue : null;
+      if (key === "epsTTM") return r.epsDiluted;
+      if (key === "bookValuePerShare") return sh ? r.equity / sh : null;
+      if (key === "cashFlowPerShare") return sh ? r.cfo / sh : null;
+      if (key === "revenuePerShare") return sh ? r.revenue / sh : null;
+      return null;
+    });
+  }
+  function history(key) {
+    const m = METRIC[key];
+    if (m[3] === "ratio") return S.data.ratios.annual.map(r => r[key]);
+    if (m[3] === "val") return valuationHistory(key);
+    if (key === "divYield") return S.data.statements.annual.map(r => { const p = priceAt(r.end); return p && r.dps ? r.dps / p : null; });
+    return [];
+  }
+
+  // ------------------------------------------------------------------ statements catalogue
+  const STMTS = {
+    income: [
+      ["revenue", "Total Revenue", "total"], ["costOfRevenue", "Cost of Revenue", "sub"], ["grossProfit", "Gross Profit", "total"],
+      ["rnd", "Research & Development", "sub"], ["sga", "Selling, General & Administrative", "sub"],
+      ["operatingIncome", "Operating Income", "total"], ["interestExpense", "Interest Expense", "sub"],
+      ["pretaxIncome", "Income Before Tax", ""], ["incomeTax", "Income Tax Expense", "sub"], ["netIncome", "Net Income", "total"],
+      ["dna", "Depreciation & Amortization", "sub"], ["ebitda", "EBITDA", ""],
+      ["epsBasic", "EPS — Basic", "", "price"], ["epsDiluted", "EPS — Diluted", "", "price"],
+      ["sharesDiluted", "Diluted Weighted Avg. Shares", "", "millions"]],
+    balance: [
+      ["#", "Assets"], ["cash", "Cash & Equivalents", "sub"], ["shortInvestments", "Short-Term Investments", "sub"],
+      ["receivables", "Accounts Receivable", "sub"], ["inventory", "Inventory", "sub"], ["currentAssets", "Total Current Assets", "total"],
+      ["ppe", "Property, Plant & Equipment (net)", "sub"], ["goodwill", "Goodwill", "sub"], ["totalAssets", "Total Assets", "total"],
+      ["#", "Liabilities"], ["accountsPayable", "Accounts Payable", "sub"], ["shortDebt", "Short-Term Debt", "sub"],
+      ["currentLiabilities", "Total Current Liabilities", "total"], ["longDebt", "Long-Term Debt", "sub"],
+      ["totalDebt", "Total Debt", ""], ["totalLiabilities", "Total Liabilities", "total"],
+      ["#", "Equity"], ["equity", "Shareholders' Equity", "total"], ["sharesOutstanding", "Shares Outstanding", "", "millions"]],
+    cashflow: [
+      ["cfo", "Cash from Operations", "total"], ["dna", "Depreciation & Amortization", "sub"], ["sbc", "Stock-Based Compensation", "sub"],
+      ["capex", "Capital Expenditures", "sub", null, -1], ["fcf", "Free Cash Flow", "total"], ["cfi", "Cash from Investing", "total"],
+      ["dividendsPaid", "Dividends Paid", "sub", null, -1], ["buybacks", "Share Repurchases", "sub", null, -1],
+      ["cff", "Cash from Financing", "total"]],
+  };
+  const STMT_LABEL = {};
+  Object.values(STMTS).forEach(rows => rows.forEach(r => { if (r[0] !== "#") STMT_LABEL[r[0]] = r[1]; }));
+
+  // ------------------------------------------------------------------ routing
+  function parseHash() {
+    const parts = location.hash.replace(/^#\/?/, "").split("/");
+    return { ticker: (parts[0] || "AAPL").toUpperCase(), tab: TABS.some(t => t[0] === parts[1]) ? parts[1] : "overview" };
+  }
+  function go(ticker, tab) { location.hash = `#/${ticker}/${tab || S.tab}`; }
+  window.addEventListener("hashchange", route);
+
+  async function route() {
+    const { ticker, tab } = parseHash();
+    S.tab = tab;
+    renderTabs();
+    if (ticker !== S.ticker) {
+      S.ticker = ticker; S.data = null; S.peers = {}; S.priceCache = {};
+      view.innerHTML = `<div class="loading">Loading ${esc(ticker)} fundamentals from SEC EDGAR…</div>`;
+      clearQuote(ticker);
+      try {
+        const d = await api(`/api/company/${encodeURIComponent(ticker)}`);
+        if (S.ticker !== ticker) return;
+        S.data = d;
+        document.title = `${ticker} · Fundamentals Explorer`;
+        renderQuote();
+        loadPeers();
+      } catch (e) {
+        view.innerHTML = `<div class="error">${esc(e.message)}</div>`;
+        return;
+      }
+    }
+    render();
+    window.scrollTo({ top: 0 });
+  }
+
+  function renderTabs() {
+    $("#tabs").innerHTML = TABS.map(([k, l]) => `<a href="#/${S.ticker || parseHash().ticker}/${k}" class="${k === S.tab ? "active" : ""}">${l}</a>`).join("");
+    const a = $("#tabs a.active"); if (a) a.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  // ------------------------------------------------------------------ peers
+  function customPeers(t) { try { return JSON.parse(localStorage.getItem("peers:" + t)) || null; } catch { return null; } }
+  function saveCustomPeers(t, list) { localStorage.setItem("peers:" + t, JSON.stringify(list)); }
+  function loadPeers() {
+    const t = S.ticker;
+    S.peerList = (customPeers(t) || S.data.peers || []).filter(p => p !== t);
+    S.peerList.forEach(p => { if (!S.peers[p]) S.peers[p] = { loading: true }; });
+    const queue = S.peerList.slice();
+    const worker = async () => {
+      while (queue.length) {
+        const p = queue.shift();
+        try { S.peers[p] = await api(`/api/peer/${p}`); } catch (e) { S.peers[p] = { error: e.message }; }
+        if (S.ticker !== t) return;
+        if (["overview", "ratios", "compare"].includes(S.tab)) render();
+      }
+    };
+    worker(); worker();
+  }
+  function addPeer(p) {
+    p = p.toUpperCase().trim();
+    if (!p || p === S.ticker || S.peerList.includes(p)) return;
+    S.peerList.push(p); saveCustomPeers(S.ticker, S.peerList);
+    S.peers[p] = { loading: true }; render();
+    api(`/api/peer/${p}`).then(d => S.peers[p] = d).catch(e => S.peers[p] = { error: e.message }).then(render);
+  }
+  function removePeer(p) {
+    S.peerList = S.peerList.filter(x => x !== p); saveCustomPeers(S.ticker, S.peerList); render();
+  }
+
+  // ------------------------------------------------------------------ quote header
+  function clearQuote(t) {
+    $("#q-ticker").textContent = t; $("#q-name").textContent = ""; $("#q-exch").textContent = "";
+    $("#q-price").textContent = "—"; $("#q-cur").textContent = ""; $("#q-chg").textContent = ""; $("#q-stats").innerHTML = "";
+  }
+  function renderQuote() {
+    const d = S.data, q = d.quote || {}, v = d.valuation || {};
+    $("#q-ticker").textContent = d.ticker;
+    $("#q-name").textContent = d.profile.name;
+    $("#q-exch").textContent = q.exchange || (d.profile.exchanges || [])[0] || "";
+    $("#q-price").textContent = price(q.price);
+    $("#q-cur").textContent = q.currency || "";
+    if (isNum(q.price) && isNum(q.previousClose)) {
+      const ch = q.price - q.previousClose, p = ch / q.previousClose;
+      $("#q-chg").innerHTML = `<span class="${ch >= 0 ? "up" : "down"}">${ch >= 0 ? "+" : ""}${ch.toFixed(2)} (${(p * 100).toFixed(2)}%)</span>`;
+    } else if (!isNum(q.price)) {
+      $("#q-chg").innerHTML = `<span class="faint small">price feed unavailable right now</span>`;
+    }
+    const stat = (l, val) => `<div><span>${l}</span><span class="num">${val}</span></div>`;
+    $("#q-stats").innerHTML = [
+      stat("Market Cap", money(v.marketCap)), stat("P/E (TTM)", mult(v.peTTM)), stat("EPS (TTM)", price(v.epsTTM)),
+      stat("Div. Yield", pct(d.dividends?.yieldTTM, 2)),
+      stat("52W Range", isNum(q.fiftyTwoWeekLow) ? `${price(q.fiftyTwoWeekLow)} – ${price(q.fiftyTwoWeekHigh)}` : "—"),
+      stat("Volume", money(q.volume, 1).replace(/\.0(?=[KMB])/, "")),
+    ].join("");
+    $("#asof").textContent = d.ttm ? `Latest filing period: ${fmtDate(d.ttm.end)}` : "";
+  }
+
+  // ------------------------------------------------------------------ render
+  let charts = [];  // deferred chart draws (need layout)
+  function render() {
+    if (!S.data) return;
+    charts = [];
+    const fn = { overview, profile, ratios, financials, dividends, ownership, compare, trends, reports, calendar }[S.tab];
+    view.innerHTML = (S.data.dataNote ? `<div class="card" style="margin-bottom:14px;border-color:#5a4512;color:var(--amber)">${esc(S.data.dataNote)}</div>` : "") + fn();
+    charts.forEach(f => f());
+    bind();
+  }
+  const card = (title, body, cls = "", link = "") =>
+    `<section class="card ${cls}"><h3><span>${title}</span>${link ? `<a class="go" href="#/${S.ticker}/${link}" title="Open">↗</a>` : ""}</h3>${body}</section>`;
+  function chart(id, fn) { charts.push(() => { const el = document.getElementById(id); if (el) fn(el); }); return `<div id="${id}"></div>`; }
+
+  // ---------- overview
+  function overview() {
+    const d = S.data, v = d.valuation || {}, t = d.ttm || {}, r = d.ratios.ttm || {}, dv = d.dividends || {};
+    const desc = d.description?.extract || `${d.profile.name} is classified under SIC ${d.profile.sic} (${title(d.profile.industry)}).`;
+    const company = card(esc(title(d.profile.name)), `<div class="desc">${esc(desc)}</div>
+      <div class="kv" style="margin-top:12px"><span>Industry</span><span>${esc(title(d.profile.industry))}</span>
+      <span>Exchange</span><span>${esc((d.profile.exchanges || []).join(", ") || "—")}</span>
+      <span>Fiscal Year End</span><span>${esc(d.profile.fiscalYearEnd || "—")}</span></div>`, "", "profile");
+
+    const priceCard = card("Price", `<div class="toolbar" style="margin-bottom:6px">${rangeSeg(["1mo", "6mo", "1y", "5y"])}</div>` +
+      chart("ov-price", el => drawPrice(el, 180)), "", "trends");
+
+    const keyRows = ["peTTM", "psTTM", "grossMargin", "operatingMargin", "roe", "revenueGrowth", "debtToEquity", "currentRatio"].map(k => {
+      const m = METRIC[k], a = metricOf(d, k), b = peerMedian(k);
+      return `<tr><td class="lbl">${m[1]}</td><td class="num">${fmt(m[2], a)}</td><td class="num muted">${fmt(m[2], b)}</td><td>${cmpBar(a, b)}</td></tr>`;
+    }).join("");
+    const ratiosCard = card("Key Ratios", `<table><thead><tr><th></th><th>${d.ticker}</th><th>Peer med.</th><th></th></tr></thead><tbody>${keyRows}</tbody></table>
+      ${peerStatus()}`, "", "ratios");
+
+    const ann = d.statements.annual.slice(-6);
+    const finCard = card("Revenue & Net Income", chart("ov-fin", el => Charts.bars(el, {
+      categories: ann.map(x => fyLabel(x.end)), height: 190, yFmt: v => money(v, 0),
+      tipFmt: v => money(v), series: [{ name: "Revenue", color: C.blue, values: ann.map(x => x.revenue) },
+        { name: "Net Income", color: C.teal, negColor: C.red, values: ann.map(x => x.netIncome) }] })) +
+      `<div class="legend"><span><i style="background:${C.blue}"></i>Revenue</span><span><i style="background:${C.teal}"></i>Net Income</span></div>`, "", "financials");
+
+    const valCard = card("Valuation", `<div class="tiles">
+      ${tile("Market Cap", money(v.marketCap))}${tile("Enterprise Value", money(v.enterpriseValue))}
+      ${tile("P/E (TTM)", mult(v.peTTM))}${tile("P/Book", mult(v.pb))}${tile("EV/EBITDA", mult(v.evEbitda))}${tile("FCF Yield", pct(v.fcfYield))}</div>
+      ${isNum(v.marketCap) ? "" : `<div class="note">Valuation needs a live price; the price feed is unavailable right now.</div>`}`, "", "ratios");
+
+    const divCard = card("Dividends", dv.paysDividend ? `<div class="kv" style="margin-bottom:12px"><span>${dv.fromFilings ? "Last declared (quarter end)" : "Last ex-date"}</span><span>${fmtDate(dv.fromFilings ? dv.lastPeriodEnd : dv.lastExDate)}</span>
+      <span>Last amount</span><span>${price(dv.lastAmount)}</span></div><div class="tiles">
+      ${tile("Yield (TTM)", pct(dv.yieldTTM, 2))}${tile("Dividend TTM", price(dv.ttmAmount))}${tile("Payout Ratio", pct(dv.payoutRatio))}</div>`
+      : `<div class="muted">${d.dividends?.history ? "No dividend paid in the last 12 months." : "No dividend history found."}</div>`, "", "dividends");
+
+    const prof = card("Profitability (TTM)", `<div class="ring">
+      ${ringCell(r.grossMargin, "Gross margin", C.blue)}${ringCell(r.operatingMargin, "Operating", C.teal)}
+      ${ringCell(r.netMargin, "Net margin", C.violet)}${ringCell(r.roe, "ROE", C.amber)}</div>
+      <div class="kv" style="margin-top:12px"><span>Revenue (TTM)</span><span>${money(t.revenue)}</span>
+      <span>Net income (TTM)</span><span>${money(t.netIncome)}</span><span>Free cash flow (TTM)</span><span>${money(t.fcf)}</span></div>`, "", "ratios");
+
+    const ev = d.events.filter(e => e.future).concat(d.events.filter(e => !e.future)).slice(0, 5);
+    const evCard = card("Calendar Events", `<div class="list">${ev.map(eventRow).join("") || '<div class="muted">No events</div>'}</div>`, "", "calendar");
+
+    const fl = d.filings.filter(f => ["10-K", "10-Q", "8-K", "DEF 14A", "20-F", "6-K"].includes(f.form)).slice(0, 6);
+    const repCard = card("News & Reports", `<div class="list">${fl.map(filingRow).join("")}</div>`, "", "reports");
+
+    const peerRows = [S.ticker, ...S.peerList].map(p => {
+      const x = p === S.ticker ? { ticker: p, price: d.quote.price, valuation: v, name: d.profile.name } : S.peers[p];
+      if (!x || x.loading) return `<tr><td>${p}</td><td colspan="3" class="faint">loading…</td></tr>`;
+      if (x.error) return `<tr><td>${p}</td><td colspan="3" class="faint">unavailable</td></tr>`;
+      return `<tr><td><a href="#/${p}/overview">${p}</a></td><td class="num">${price(x.price)}</td><td class="num">${money(x.valuation?.marketCap)}</td><td class="num">${mult(x.valuation?.peTTM)}</td></tr>`;
+    }).join("");
+    const peersCard = card("Competitors", S.peerList.length ? `<table><thead><tr><th>Ticker</th><th>Price</th><th>Mkt Cap</th><th>P/E</th></tr></thead><tbody>${peerRows}</tbody></table>`
+      : `<div class="muted">No peers set. Add some in <a href="#/${S.ticker}/compare">Industry Comparison</a>.</div>`, "", "compare");
+
+    return `<div class="grid">${company}${priceCard}${ratiosCard}${finCard}${valCard}${divCard}${prof}${evCard}${repCard}${peersCard}</div>`;
+  }
+  const tile = (l, v, s) => `<div class="tile"><div class="l">${l}</div><div class="v num">${v}</div>${s ? `<div class="s">${s}</div>` : ""}</div>`;
+  const ringCell = (v, l, color) => `<div>${Charts.ring(isNum(v) ? Math.max(v, 0) * 100 : null, 100, color, isNum(v) ? (v * 100).toFixed(0) + "%" : "—")}${l}</div>`;
+  function cmpBar(a, b) {
+    if (!isNum(a) || !isNum(b)) return "";
+    const max = Math.max(Math.abs(a), Math.abs(b)) * 1.15 || 1;
+    return `<span class="cmp-bar" title="Bar: ${S.ticker} · marker: peer median"><i style="width:${Math.max(0, a) / max * 100}%"></i><b style="left:${Math.max(0, b) / max * 100}%"></b></span>`;
+  }
+  function peerStatus() {
+    const loading = S.peerList.filter(p => S.peers[p]?.loading).length;
+    if (!S.peerList.length) return `<div class="note">No peers configured — add some under Industry Comparison.</div>`;
+    return `<div class="note">Peers: ${S.peerList.join(", ")}${loading ? ` · loading ${loading}…` : ""}</div>`;
+  }
+  const eventRow = e => `<div class="row"><span class="date">${fmtDate(e.date)}</span><span style="flex:1">${e.url ? `<a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.type)}</a>` : esc(e.type)}
+     <div class="faint small">${esc(e.detail || "")}</div></span>${e.future ? '<span class="badge future">upcoming</span>' : ""}</div>`;
+  const filingRow = f => `<div class="row"><span class="date">${fmtDate(f.filed)}</span><span class="form">${esc(f.form)}</span>
+     <span style="flex:1;min-width:0"><a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.label)}</a>${f.items ? `<div class="faint small">Items ${esc(f.items)}</div>` : ""}</span></div>`;
+
+  // ---------- price chart
+  function rangeSeg(ranges) {
+    const L = { "1mo": "1M", "6mo": "6M", ytd: "YTD", "1y": "1Y", "5y": "5Y", "10y": "10Y", max: "Max" };
+    return `<div class="seg" data-act="range">${ranges.map(r => `<button data-v="${r}" class="${S.priceRange === r ? "on" : ""}">${L[r]}</button>`).join("")}</div>`;
+  }
+  function seriesFor(range) {
+    const pts = S.data.quote?.points || [];
+    if (!pts.length) return [];
+    const now = pts[pts.length - 1][0], day = 86400;
+    let from;
+    if (range === "ytd") from = new Date(new Date().getFullYear(), 0, 1).getTime() / 1000;
+    else from = now - ({ "1mo": 31, "6mo": 183, "1y": 366, "5y": 1827, "10y": 3653, max: 1e6 }[range] || 366) * day;
+    return pts.filter(p => p[0] >= from);
+  }
+  function drawPrice(el, h) {
+    const pts = seriesFor(S.priceRange);
+    if (!pts.length) { el.innerHTML = `<div class="muted small" style="padding:40px 10px;text-align:center">Price history unavailable (the price feed refused the request). Fundamentals below are unaffected.</div>`; return; }
+    const up = pts[pts.length - 1][1] >= pts[0][1];
+    const chg = (pts[pts.length - 1][1] / pts[0][1] - 1);
+    Charts.line(el, { series: [{ name: S.ticker, color: up ? C.green : C.red, points: pts }], height: h, area: true, yFmt: v => price(v), yWidth: 50 });
+    el.insertAdjacentHTML("beforeend", `<div class="small ${up ? "up" : "down"}" style="margin-top:4px">${up ? "+" : ""}${(chg * 100).toFixed(2)}% over period</div>`);
+  }
+
+  // ---------- profile
+  function profile() {
+    const d = S.data, p = d.profile, w = d.description;
+    const about = card("About", `${w?.thumbnail ? `<img src="${esc(w.thumbnail)}" alt="" style="float:right;max-width:120px;max-height:80px;margin:0 0 8px 12px;border-radius:4px;background:#fff;padding:4px">` : ""}
+      <div class="desc full">${esc(w?.extract || "No description available.")}</div>
+      ${w?.url ? `<div class="note">Source: <a href="${esc(w.url)}" target="_blank" rel="noopener">Wikipedia — ${esc(w.title)}</a></div>` : ""}`, "span2");
+    const info = card("Company Information", `<div class="kv">
+      <span>Legal name</span><span>${esc(p.name)}</span><span>Tickers</span><span>${esc((p.tickers || []).join(", "))}</span>
+      <span>Exchanges</span><span>${esc((p.exchanges || []).join(", "))}</span><span>Industry (SIC)</span><span>${esc(title(p.industry))} (${esc(p.sic)})</span>
+      <span>Incorporated in</span><span>${esc(p.stateOfIncorporation || "—")}</span><span>Fiscal year end</span><span>${esc(p.fiscalYearEnd || "—")}</span>
+      <span>Filer category</span><span>${esc(p.category || "—")}</span><span>SEC CIK</span><span>${p.cik}</span>
+      <span>Employer ID (EIN)</span><span>${esc(p.ein || "—")}</span></div>`);
+    const contact = card("Contact", `<div class="kv"><span>Address</span><span>${esc(title(p.address))}</span>
+      <span>Phone</span><span>${esc(p.phone || "—")}</span>${p.website ? `<span>Website</span><span><a href="${esc(p.website)}" target="_blank" rel="noopener">${esc(p.website)}</a></span>` : ""}
+      <span>SEC filings</span><span><a href="${esc(p.secUrl)}" target="_blank" rel="noopener">EDGAR company page</a></span></div>
+      ${p.formerNames?.length ? `<h4>Former names</h4><div class="muted">${p.formerNames.map(esc).join("<br>")}</div>` : ""}`);
+    const t = d.ttm || {}, v = d.valuation || {};
+    const glance = card("At a Glance (TTM)", `<div class="tiles">${tile("Revenue", money(t.revenue))}${tile("Net Income", money(t.netIncome))}
+      ${tile("Free Cash Flow", money(t.fcf))}${tile("Total Assets", money(t.totalAssets))}${tile("Total Debt", money(t.totalDebt))}
+      ${tile("Shares Out.", money(d.sharesOutstanding))}${tile("Market Cap", money(v.marketCap))}${tile("EPS (diluted)", price(t.epsDiluted))}</div>`, "span2");
+    return `<div class="grid">${about}${info}${glance}${contact}</div>`;
+  }
+
+  // ---------- key ratios
+  function ratios() {
+    const d = S.data;
+    const years = d.statements.annual.map(r => fyLabel(r.end));
+    const groups = RATIO_GROUPS.map(([g, items]) => {
+      const rows = items.map(m => {
+        const a = metricOf(d, m[0]), b = peerMedian(m[0]), h = history(m[0]);
+        let cls = "";
+        if (isNum(a) && isNum(b) && m[4] != null) cls = (m[4] ? a >= b : a <= b) ? "up" : "down";
+        return `<tr><td class="lbl">${m[1]}</td><td class="num ${cls}">${fmt(m[2], a)}</td><td class="num muted">${fmt(m[2], b)}</td>
+          <td>${Charts.spark(h, C.blue, 110, 22)}</td><td class="num faint">${h.length ? fmt(m[2], h[h.length - 1]) : "—"}</td>
+          <td class="num faint">${h.length > 5 ? fmt(m[2], h[h.length - 6]) : "—"}</td></tr>`;
+      }).join("");
+      return `<tr class="section"><td colspan="6">${g}</td></tr>${rows}`;
+    }).join("");
+    return `<div class="grid"><section class="card span3"><h3><span>Key Ratios</span><span class="muted small">Current = TTM / live price · colour = better or worse than peer median</span></h3>
+      <div class="table-wrap"><table><thead><tr><th>Metric</th><th>${d.ticker} (Current)</th><th>Peer Median</th><th>Trend (${years[0] || ""}–${years[years.length - 1] || ""})</th>
+      <th>${years[years.length - 1] || "Last FY"}</th><th>${years.length > 5 ? years[years.length - 6] : "5Y ago"}</th></tr></thead><tbody>${groups}</tbody></table></div>
+      ${peerStatus()}</section></div>`;
+  }
+
+  // ---------- financials
+  function financials() {
+    const d = S.data, P = S.finPeriod, rows = d.statements[P];
+    const defs = STMTS[S.finStmt];
+    if (!defs.some(r => r[0] === S.finRow)) S.finRow = defs.find(r => r[0] !== "#")[0];
+    const cols = rows.slice(P === "annual" ? -10 : -12);
+    const head = `<tr><th>USD millions</th>${cols.map(r => `<th>${periodLabel(r.end, P)}</th>`).join("")}<th>YoY</th></tr>`;
+    const body = defs.map(def => {
+      if (def[0] === "#") return `<tr class="section"><td colspan="${cols.length + 2}">${def[1]}</td></tr>`;
+      const [k, label, cls, f, sign] = def;
+      const fm = f ? FMT[f] : millions;
+      const vals = cols.map(r => r[k] == null ? null : r[k] * (sign || 1));
+      if (vals.every(v => v == null)) return "";
+      const back = P === "annual" ? 1 : 4;
+      const last = vals[vals.length - 1], prev = vals[vals.length - 1 - back];
+      const yoy = isNum(last) && isNum(prev) && prev !== 0 ? (last - prev) / Math.abs(prev) : null;
+      return `<tr class="clickable ${cls} ${k === S.finRow ? "sel" : ""}" data-row="${k}"><td class="lbl">${label}</td>${vals.map(v => `<td class="num">${fm(v)}</td>`).join("")}
+        <td class="num ${yoy == null ? "" : yoy >= 0 ? "up" : "down"}">${pct(yoy)}</td></tr>`;
+    }).join("");
+    const sel = defs.find(r => r[0] === S.finRow);
+    const series = cols.map(r => r[S.finRow] == null ? null : r[S.finRow] * (sel[4] || 1));
+    const chartHtml = chart("fin-chart", el => Charts.bars(el, { categories: cols.map(r => periodLabel(r.end, P)), height: 200,
+      yFmt: v => sel[3] === "price" ? price(v) : money(v, 0), tipFmt: v => sel[3] === "price" ? price(v) : money(v),
+      series: [{ name: sel[1], color: C.blue, negColor: C.red, values: series }] }));
+    return `<div class="toolbar">
+      <div class="seg" data-act="stmt">${[["income", "Income Statement"], ["balance", "Balance Sheet"], ["cashflow", "Cash Flow"]].map(([k, l]) => `<button data-v="${k}" class="${S.finStmt === k ? "on" : ""}">${l}</button>`).join("")}</div>
+      <div class="seg" data-act="finperiod">${[["annual", "Annual"], ["quarterly", "Quarterly"]].map(([k, l]) => `<button data-v="${k}" class="${P === k ? "on" : ""}">${l}</button>`).join("")}</div>
+      <span class="spacer"></span><span class="muted small">Click a row to chart it · source: SEC XBRL filings${P === "quarterly" ? " · Q4 and some quarters derived from year-to-date totals" : ""}</span></div>
+      <div class="grid"><section class="card span3"><h3><span>${esc(sel[1])}</span></h3>${chartHtml}</section>
+      <section class="card span3"><div class="table-wrap"><table><thead>${head}</thead><tbody>${body}</tbody></table></div></section></div>`;
+  }
+
+  // ---------- dividends
+  function dividends() {
+    const d = S.data, dv = d.dividends || {};
+    if (!dv.history?.length) return `<div class="grid"><section class="card span3"><h3>Dividends</h3><div class="muted">${esc(d.ticker)} has no dividend history in the available data${isNum(d.quote?.price) ? "" : " (the price & dividend feed is unavailable right now)"}.</div></section></div>`;
+    const freq = { 1: "Annual", 2: "Semi-annual", 4: "Quarterly", 12: "Monthly" }[dv.frequency] || (dv.frequency ? dv.frequency + "× / year" : "—");
+    const tiles = card("Summary", `<div class="tiles">${tile("Yield (TTM)", pct(dv.yieldTTM, 2))}${tile("Forward Yield", pct(dv.forwardYield, 2))}
+      ${tile("Annual Dividend (fwd)", price(dv.forwardAnnual))}${tile("Dividends TTM", price(dv.ttmAmount))}${tile("Payout Ratio", pct(dv.payoutRatio))}
+      ${tile("5Y Growth (CAGR)", pct(dv.growth5y))}${tile("Frequency", freq)}${dv.fromFilings ? tile("Last Declared", price(dv.lastAmount), "quarter ending " + fmtDate(dv.lastPeriodEnd)) : tile("Last Ex-Date", fmtDate(dv.lastExDate), price(dv.lastAmount) + " / share")}</div>
+      ${dv.fromFilings ? `<div class="note">Price feed unavailable: showing dividends declared per share from SEC filings. Yields and ex-dates need the price feed.</div>` : ""}`, "span3");
+    const yrs = dv.byYear.slice(-15);
+    const byYear = card("Dividends per Share by Year", chart("dv-year", el => Charts.bars(el, { categories: yrs.map(y => String(y[0])), height: 220,
+      yFmt: v => price(v), series: [{ name: "Dividends / share", color: C.teal, values: yrs.map(y => y[1]) }] })) +
+      `<div class="note">${dv.fromFilings ? "By fiscal year, as declared in annual reports." : "Current year is partial."}</div>`, "span2");
+    const hist = card("Payment History", `<div class="table-wrap" style="max-height:290px;overflow:auto"><table><thead><tr><th>${dv.fromFilings ? "Quarter ending" : "Ex-date"}</th><th>Amount</th><th>Change</th></tr></thead><tbody>
+      ${dv.history.slice().reverse().map((h, i, a) => { const prev = a[i + 1]; const ch = prev ? h[1] / prev[1] - 1 : null;
+        return `<tr><td>${fmtDate(h[0])}</td><td class="num">${num(h[1], 4)}</td><td class="num ${ch > 0.0001 ? "up" : ch < -0.0001 ? "down" : "faint"}">${ch == null ? "" : pct(ch)}</td></tr>`; }).join("")}</tbody></table></div>`);
+    const ann = d.statements.annual.slice(-8);
+    const cover = card("Dividend Coverage", chart("dv-cover", el => Charts.bars(el, { categories: ann.map(r => fyLabel(r.end)), height: 220,
+      yFmt: v => money(v, 0), tipFmt: v => money(v), series: [{ name: "Free cash flow", color: C.blue, values: ann.map(r => r.fcf) },
+        { name: "Net income", color: C.violet, values: ann.map(r => r.netIncome) }, { name: "Dividends paid", color: C.amber, values: ann.map(r => r.dividendsPaid) }] })) +
+      `<div class="legend"><span><i style="background:${C.blue}"></i>Free cash flow</span><span><i style="background:${C.violet}"></i>Net income</span><span><i style="background:${C.amber}"></i>Dividends paid</span></div>`, "span3");
+    return `<div class="grid">${tiles}${byYear}${hist}${cover}</div>`;
+  }
+
+  // ---------- ownership
+  function ownership() {
+    const d = S.data, ann = d.statements.annual, t = d.ttm || {};
+    const first = ann.find(r => r.sharesDiluted), last = ann.slice().reverse().find(r => r.sharesDiluted);
+    const shChange = first && last && first !== last ? last.sharesDiluted / first.sharesDiluted - 1 : null;
+    const tiles = card("Share Structure", `<div class="tiles">${tile("Shares Outstanding", money(d.sharesOutstanding), d.sharesOutstandingDate ? "as of " + fmtDate(d.sharesOutstandingDate) : "")}
+      ${tile("Market Cap", money(d.valuation?.marketCap))}${tile("Buybacks (TTM)", money(t.buybacks))}${tile("Stock Comp. (TTM)", money(t.sbc))}
+      ${tile("Dividends Paid (TTM)", money(t.dividendsPaid))}${tile("Diluted Share Change", pct(shChange), first && last ? `${fyLabel(first.end)} → ${fyLabel(last.end)}` : "")}</div>`, "span3");
+    const sh = card("Diluted Shares Outstanding", chart("own-sh", el => Charts.bars(el, { categories: ann.map(r => fyLabel(r.end)), height: 220,
+      yFmt: v => money(v, 1), tipFmt: v => money(v, 3), series: [{ name: "Diluted shares", color: C.violet, values: ann.map(r => r.sharesDiluted) }] })));
+    const ret = card("Shareholder Returns vs Dilution", chart("own-ret", el => Charts.bars(el, { categories: ann.map(r => fyLabel(r.end)), height: 220,
+      yFmt: v => money(v, 0), tipFmt: v => money(v), series: [{ name: "Buybacks", color: C.blue, values: ann.map(r => r.buybacks) },
+        { name: "Dividends", color: C.teal, values: ann.map(r => r.dividendsPaid) }, { name: "Stock-based comp.", color: C.amber, values: ann.map(r => r.sbc) }] })) +
+      `<div class="legend"><span><i style="background:${C.blue}"></i>Buybacks</span><span><i style="background:${C.teal}"></i>Dividends</span><span><i style="background:${C.amber}"></i>Stock-based comp.</span></div>`);
+    const forms = ["3", "4", "5", "144", "SC 13D", "SC 13D/A", "SC 13G", "SC 13G/A", "13F-HR"];
+    const ins = d.filings.filter(f => forms.includes(f.form));
+    const recent = ins.filter(f => (Date.now() - new Date(f.filed)) < 90 * 864e5);
+    const insCard = card("Insider & Major Holder Filings", `<div class="muted small" style="margin-bottom:8px">${recent.filter(f => f.form === "4").length} insider transaction reports (Form 4) and
+      ${recent.filter(f => f.form === "144").length} proposed sales (Form 144) in the last 90 days.</div>
+      <div class="list" style="max-height:360px;overflow:auto">${ins.slice(0, 40).map(filingRow).join("") || '<div class="muted">No recent insider or 5%-holder filings.</div>'}</div>
+      <div class="note">Institutional (13F) holder tables aren't in the free SEC company feed, so they're not shown here.</div>`, "span3");
+    return `<div class="grid two">${tiles}${sh}${ret}${insCard}</div>`;
+  }
+
+  // ---------- industry comparison
+  function compare() {
+    const d = S.data;
+    const cos = [{ t: S.ticker, x: { ...d, dividendYield: d.dividends?.yieldTTM, price: d.quote?.price, name: d.profile.name } },
+      ...S.peerList.map(p => ({ t: p, x: S.peers[p] }))];
+    const ready = cos.filter(c => c.x && !c.x.loading && !c.x.error);
+    const head = `<tr><th>Metric</th>${cos.map((c, i) => `<th>${i ? `<a href="#/${c.t}/compare">${c.t}</a>` : `<b>${c.t}</b>`}</th>`).join("")}<th>Median</th></tr>`;
+    const nameRow = `<tr><td class="lbl muted">Company</td>${cos.map(c => `<td class="faint small" style="white-space:normal;max-width:140px">${c.x?.loading ? "loading…" : c.x?.error ? esc(c.x.error) : esc(title(c.x.name || c.x.profile?.name || ""))}</td>`).join("")}<td></td></tr>`;
+    const priceRow = `<tr><td class="lbl">Price</td>${cos.map(c => `<td class="num">${price(c.x?.price ?? c.x?.quote?.price)}</td>`).join("")}<td></td></tr>`;
+    const capRow = `<tr><td class="lbl">Market Cap</td>${cos.map(c => `<td class="num">${money(c.x?.valuation?.marketCap)}</td>`).join("")}<td></td></tr>`;
+    const revRow = `<tr><td class="lbl">Revenue (TTM)</td>${cos.map(c => `<td class="num">${money(c.x?.ttm?.revenue)}</td>`).join("")}<td></td></tr>`;
+    const body = RATIO_GROUPS.filter(g => g[0] !== "Per Share").map(([g, items]) => `<tr class="section"><td colspan="${cos.length + 2}">${g}</td></tr>` + items.map(m => {
+      const vals = cos.map(c => c.x && !c.x.loading && !c.x.error ? metricOf(c.x, m[0]) : null);
+      const fin = vals.filter(isNum);
+      let best = null;
+      if (fin.length > 1 && m[4] != null) best = m[4] ? Math.max(...fin) : Math.min(...fin.filter(v => m[2] !== "x" || v > 0));
+      const sorted = fin.slice().sort((a, b) => a - b), mid = Math.floor(sorted.length / 2);
+      const med = sorted.length ? (sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2) : null;
+      return `<tr class="clickable ${S.compareMetric === m[0] ? "sel" : ""}" data-metric="${m[0]}"><td class="lbl">${m[1]}</td>${vals.map(v => `<td class="num ${v === best ? "best" : ""}">${fmt(m[2], v)}</td>`).join("")}<td class="num muted">${fmt(m[2], med)}</td></tr>`;
+    }).join("")).join("");
+    const m = METRIC[S.compareMetric];
+    const chartHtml = chart("cmp-chart", el => Charts.bars(el, { categories: ready.map(c => c.t), height: 200, yFmt: v => fmt(m[2], v),
+      series: [{ name: m[1], color: C.blue, negColor: C.red, values: ready.map(c => metricOf(c.x, m[0])) }] }));
+    const chips = S.peerList.map(p => `<span class="chip on">${p}<span class="x" data-remove="${p}" title="Remove">✕</span></span>`).join(" ");
+    return `<div class="toolbar"><span class="muted">Peers:</span>${chips || '<span class="faint">none</span>'}
+      <input class="input" id="peer-input" placeholder="Add ticker…" style="width:120px"><button class="btn" id="peer-add">Add</button>
+      <button class="btn ghost" id="peer-reset" title="Restore default peer list">Reset</button>
+      <span class="spacer"></span><span class="muted small">Best value in each row is green · click a row to chart it</span></div>
+      <div class="grid"><section class="card span3"><h3><span>${m[1]}</span></h3>${chartHtml}</section>
+      <section class="card span3"><div class="table-wrap"><table><thead>${head}</thead><tbody>${nameRow}${priceRow}${capRow}${revRow}${body}</tbody></table></div></section></div>`;
+  }
+
+  // ---------- historical trends
+  const TREND_METRICS = [
+    ["revenue", "Revenue", "money"], ["grossProfit", "Gross Profit", "money"], ["operatingIncome", "Operating Income", "money"],
+    ["netIncome", "Net Income", "money"], ["ebitda", "EBITDA", "money"], ["epsDiluted", "EPS (diluted)", "price"], ["cfo", "Operating Cash Flow", "money"],
+    ["fcf", "Free Cash Flow", "money"], ["capex", "Capex", "money"], ["cash", "Cash", "money"], ["totalDebt", "Total Debt", "money"],
+    ["equity", "Shareholders' Equity", "money"], ["sharesDiluted", "Diluted Shares", "money"],
+    ["grossMargin", "Gross Margin", "pct", 1], ["operatingMargin", "Operating Margin", "pct", 1], ["netMargin", "Net Margin", "pct", 1],
+    ["roe", "ROE", "pct", 1], ["roic", "ROIC", "pct", 1], ["revenueGrowth", "Revenue Growth", "pct", 1], ["debtToEquity", "Debt / Equity", "num", 1],
+    ["currentRatio", "Current Ratio", "num", 1]];
+  function trends() {
+    const d = S.data, P = S.trendPeriod;
+    const rows = d.statements[P].slice(P === "annual" ? -10 : -16), rat = d.ratios[P].slice(-rows.length);
+    const sel = TREND_METRICS.filter(m => S.trendMetrics.includes(m[0]));
+    const kinds = [...new Set(sel.map(m => m[2]))];
+    const chips = TREND_METRICS.map(m => {
+      const i = S.trendMetrics.indexOf(m[0]);
+      return `<span class="chip ${i >= 0 ? "on" : ""}" data-trend="${m[0]}">${i >= 0 ? `<span class="dot" style="background:${PALETTE[i % PALETTE.length]}"></span>` : ""}${m[1]}</span>`;
+    }).join(" ");
+    const cats = rows.map(r => periodLabel(r.end, P));
+    const fundChart = chart("tr-chart", el => {
+      if (!sel.length) { el.innerHTML = '<div class="muted" style="padding:40px;text-align:center">Pick one or more metrics above.</div>'; return; }
+      const k0 = kinds[0];
+      Charts.line(el, { xType: "cat", categories: cats, height: 300, zero: k0 !== "pct",
+        yFmt: v => k0 === "money" ? money(v, 0) : k0 === "pct" ? pct(v, 0) : num(v, k0 === "price" ? 2 : 1),
+        series: sel.map(m => ({ name: m[1], color: PALETTE[S.trendMetrics.indexOf(m[0]) % PALETTE.length], fmt: v => fmt(m[2], v),
+          dash: m[2] !== k0 ? "5,4" : "",
+          points: (m[3] ? rat : rows).map((r, i) => [i, r[m[0]] == null ? null : r[m[0]]]) })) });
+    });
+    const mixed = kinds.length > 1 ? `<div class="note">Mixed units: series in a different unit than “${kinds[0]}” are dashed and share the same axis; chart them separately for accurate scale.</div>` : "";
+    const priceCard = card("Price History", `<div class="toolbar">${rangeSeg(["1mo", "6mo", "ytd", "1y", "5y", "10y"])}</div>` + chart("tr-price", el => drawPrice(el, 260)), "span3");
+    return `<div class="grid">${priceCard}<section class="card span3"><h3><span>Fundamental Trends</span>
+      <div class="seg" data-act="trendperiod">${[["annual", "Annual"], ["quarterly", "Quarterly"]].map(([k, l]) => `<button data-v="${k}" class="${P === k ? "on" : ""}">${l}</button>`).join("")}</div></h3>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">${chips}</div>${fundChart}${mixed}</section></div>`;
+  }
+
+  // ---------- reports
+  const REPORT_GROUPS = { all: null, periodic: ["10-K", "10-Q", "10-K/A", "10-Q/A", "20-F", "6-K", "40-F"], current: ["8-K", "8-K/A"],
+    proxy: ["DEF 14A", "DEFA14A", "PRE 14A"], insider: ["3", "4", "5", "144"], holders: ["SC 13D", "SC 13D/A", "SC 13G", "SC 13G/A"] };
+  function reports() {
+    const d = S.data, g = REPORT_GROUPS[S.reportFilter], q = S.reportQuery.toLowerCase();
+    const list = d.filings.filter(f => (!g || g.includes(f.form)) && (!q || (f.form + " " + f.label + " " + f.items).toLowerCase().includes(q)));
+    const L = { all: "All", periodic: "Annual & Quarterly", current: "Current Reports (8-K)", proxy: "Proxy", insider: "Insider", holders: "5% Holders" };
+    const earn = d.filings.filter(f => f.form === "8-K" && f.items.includes("2.02")).slice(0, 8);
+    return `<div class="toolbar"><div class="seg" data-act="rfilter">${Object.keys(L).map(k => `<button data-v="${k}" class="${S.reportFilter === k ? "on" : ""}">${L[k]}</button>`).join("")}</div>
+      <input class="input" id="rq" placeholder="Filter…" value="${esc(S.reportQuery)}" style="width:180px"><span class="spacer"></span>
+      <a href="${esc(d.profile.secUrl)}" target="_blank" rel="noopener">All filings on SEC EDGAR ↗</a></div>
+      <div class="grid"><section class="card span2"><h3><span>SEC Filings</span><span class="muted small">${list.length} shown</span></h3>
+      <div class="list">${list.slice(0, 120).map(filingRow).join("") || '<div class="muted">No filings match.</div>'}</div></section>
+      <section class="card"><h3>Earnings Releases</h3><div class="list">${earn.map(f => `<div class="row"><span class="date">${fmtDate(f.filed)}</span><span><a href="${esc(f.url)}" target="_blank" rel="noopener">Results of operations (8-K 2.02)</a></span></div>`).join("") || '<div class="muted">None found.</div>'}</div>
+      ${d.description?.url ? `<h4>Background</h4><a href="${esc(d.description.url)}" target="_blank" rel="noopener">Wikipedia: ${esc(d.description.title)}</a>` : ""}</section></div>`;
+  }
+
+  // ---------- calendar
+  function calendar() {
+    const d = S.data;
+    const fut = d.events.filter(e => e.future).sort((a, b) => a.date.localeCompare(b.date));
+    const past = d.events.filter(e => !e.future);
+    return `<div class="grid two"><section class="card"><h3>Upcoming</h3><div class="list">${fut.map(eventRow).join("") || '<div class="muted">No upcoming events found.</div>'}</div>
+      <div class="note">Upcoming dates are estimates based on the company's past filing and dividend schedule, not confirmed by the company.</div></section>
+      <section class="card"><h3>Past Events</h3><div class="list" style="max-height:600px;overflow:auto">${past.map(eventRow).join("")}</div></section></div>`;
+  }
+
+  // ------------------------------------------------------------------ interactions
+  function bind() {
+    view.querySelectorAll(".seg").forEach(seg => seg.addEventListener("click", e => {
+      const b = e.target.closest("button"); if (!b) return;
+      const v = b.dataset.v, act = seg.dataset.act;
+      if (act === "range") S.priceRange = v;
+      if (act === "stmt") S.finStmt = v;
+      if (act === "finperiod") S.finPeriod = v;
+      if (act === "trendperiod") S.trendPeriod = v;
+      if (act === "rfilter") S.reportFilter = v;
+      render();
+    }));
+    view.querySelectorAll("tr[data-row]").forEach(tr => tr.addEventListener("click", () => { S.finRow = tr.dataset.row; render(); }));
+    view.querySelectorAll("tr[data-metric]").forEach(tr => tr.addEventListener("click", () => { S.compareMetric = tr.dataset.metric; render(); }));
+    view.querySelectorAll("[data-trend]").forEach(c => c.addEventListener("click", () => {
+      const k = c.dataset.trend, i = S.trendMetrics.indexOf(k);
+      if (i >= 0) S.trendMetrics.splice(i, 1); else S.trendMetrics.push(k);
+      render();
+    }));
+    view.querySelectorAll("[data-remove]").forEach(x => x.addEventListener("click", () => removePeer(x.dataset.remove)));
+    const pi = $("#peer-input");
+    if (pi) {
+      const add = () => { addPeer(pi.value); };
+      $("#peer-add").addEventListener("click", add);
+      pi.addEventListener("keydown", e => { if (e.key === "Enter") add(); });
+      $("#peer-reset").addEventListener("click", () => { localStorage.removeItem("peers:" + S.ticker); loadPeers(); render(); });
+    }
+    const rq = $("#rq");
+    if (rq) rq.addEventListener("input", () => { S.reportQuery = rq.value; const pos = rq.selectionStart; render(); const n = $("#rq"); n.focus(); n.setSelectionRange(pos, pos); });
+  }
+  // ------------------------------------------------------------------ search
+  const input = $("#search"), box = $("#suggest");
+  let sugg = [], active = -1, timer;
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    const q = input.value.trim();
+    if (!q) { box.classList.add("hidden"); return; }
+    timer = setTimeout(async () => {
+      try { sugg = await api(`/api/search?q=${encodeURIComponent(q)}`); } catch { sugg = []; }
+      active = sugg.length ? 0 : -1;
+      drawSuggest();
+    }, 140);
+  });
+  function drawSuggest() {
+    if (!sugg.length) { box.innerHTML = `<div class="faint">No matches</div>`; box.classList.remove("hidden"); return; }
+    box.innerHTML = sugg.map((s, i) => `<div data-t="${s.ticker}" class="${i === active ? "active" : ""}"><b>${s.ticker}</b><span>${esc(title(s.name))}</span></div>`).join("");
+    box.classList.remove("hidden");
+  }
+  input.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown") { active = Math.min(active + 1, sugg.length - 1); drawSuggest(); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { active = Math.max(active - 1, 0); drawSuggest(); e.preventDefault(); }
+    else if (e.key === "Enter") {
+      const t = (sugg[active] && sugg[active].ticker) || input.value.trim().toUpperCase();
+      if (t) pick(t);
+    } else if (e.key === "Escape") box.classList.add("hidden");
+  });
+  box.addEventListener("mousedown", e => { const d = e.target.closest("[data-t]"); if (d) pick(d.dataset.t); });
+  input.addEventListener("blur", () => setTimeout(() => box.classList.add("hidden"), 120));
+  function pick(t) { input.value = ""; box.classList.add("hidden"); input.blur(); go(t, S.tab); }
+  document.addEventListener("keydown", e => { if (e.key === "/" && document.activeElement.tagName !== "INPUT") { e.preventDefault(); input.focus(); } });
+
+  let rz;
+  window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(render, 150); });
+
+  if (!location.hash) location.replace("#/AAPL/overview");
+  route();
+})();

@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fundamentals Explorer</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%233b82f6'/><path d='M8 22l5-6 4 3 7-9' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="logo"></span>Fundamentals Explorer</div>
+  <div class="search">
+    <input id="search" type="text" placeholder="Search ticker or company (e.g. AAPL, Coca-Cola)" autocomplete="off" spellcheck="false">
+    <div id="suggest" class="suggest hidden"></div>
+  </div>
+  <div class="top-right" id="asof"></div>
+</header>
+
+<section class="quotebar" id="quotebar">
+  <div class="q-left">
+    <div class="q-sym"><span id="q-ticker">—</span><span id="q-name" class="muted"></span><span id="q-exch" class="tag"></span></div>
+    <div class="q-price"><span id="q-price">—</span><span id="q-cur" class="muted small"></span><span id="q-chg"></span></div>
+  </div>
+  <div class="q-stats" id="q-stats"></div>
+</section>
+
+<nav class="tabs" id="tabs"></nav>
+
+<main id="view"><div class="loading">Loading…</div></main>
+
+<footer class="foot">
+  Data: SEC EDGAR (financial statements, filings, profile), Yahoo Finance (prices, dividends), Wikipedia (descriptions).
+  Ratios are computed from reported filings. For research only. Not investment advice.
+</footer>
+
+<div id="tooltip" class="tooltip hidden"></div>
+<script src="charts.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
