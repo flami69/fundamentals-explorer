@@ -587,7 +587,9 @@ def _wiki_ro(en_title):
             summ = fetch_json("https://ro.wikipedia.org/api/rest_v1/page/summary/"
                               + urllib.parse.quote(ro_title.replace(" ", "_")), 86400 * 7, ua=WIKI_UA)
             if summ.get("extract") and summ.get("type") != "disambiguation":
-                return {"title": summ.get("title"), "extract": summ.get("extract"),
+                # drop Romanian Wikipedia's "(en)[traduceți]" untranslated-link markers
+                text = re.sub(r"\s*\([a-z]{2,3}\)\s*\[traduceți\]", "", summ["extract"])
+                return {"title": summ.get("title"), "extract": text,
                         "url": summ.get("content_urls", {}).get("desktop", {}).get("page")}
     return None
 
