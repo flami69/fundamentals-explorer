@@ -168,3 +168,59 @@ select, .input { background: var(--panel-2); color: var(--text); border: 1px sol
 /* language switch (top-right corner) */
 .lang { flex-shrink: 0; }
 .lang button { padding: 5px 10px; font-weight: 600; font-size: 12px; letter-spacing: .03em; }
+
+/* wide tables scroll sideways with the row labels pinned on the left */
+.table-wrap td:first-child, .table-wrap th:first-child { position: sticky; left: 0; z-index: 1; background: var(--panel); }
+.table-wrap tbody tr:hover td:first-child { background: #161e2b; }
+.table-wrap tr.sel td:first-child { background: #18243a; }
+
+/* ---------------------------------------------------------------- phones */
+@media (max-width: 720px) {
+  html, body { font-size: 13px; overflow-x: hidden; }
+  .topbar { flex-wrap: wrap; gap: 10px 12px; padding: 10px 12px; position: static; }
+  .brand { font-size: 14px; min-width: 0; }
+  .top-right { display: none; }
+  .lang { margin-left: auto; }
+  .search { order: 3; flex: 1 1 100%; max-width: none; }
+  .search input { font-size: 16px; padding: 9px 12px; } /* 16px stops iOS zooming in on focus */
+  .suggest b { min-width: 52px; }
+  .suggest span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .quotebar { padding: 12px 12px 8px; gap: 12px; }
+  .q-left { min-width: 0; width: 100%; }
+  .q-sym { flex-wrap: wrap; row-gap: 2px; }
+  #q-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #q-price { font-size: 24px; }
+  .q-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; width: 100%; }
+  .q-stats span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .tabs { top: 0; padding: 0 6px; }
+  .tabs a { padding: 11px 10px; }
+
+  main { padding: 10px 10px 24px; }
+  .grid { gap: 10px; }
+  .card { padding: 12px; }
+  .card h3 { font-size: 13.5px; flex-wrap: wrap; row-gap: 4px; }
+  .card h3 > span:first-child { flex: 1 1 auto; }
+
+  .toolbar { gap: 8px; }
+  .toolbar .spacer { display: none; }
+  .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .seg button { white-space: nowrap; padding: 7px 10px; }
+  .toolbar .input { flex: 1 1 120px; }
+
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .tile .v { font-size: 16px; }
+  .kv { gap: 6px 10px; }
+  .kv span:nth-child(even) { overflow-wrap: anywhere; }
+  td.lbl { min-width: 0; }
+  .table-wrap td.lbl { min-width: 130px; max-width: 170px; }
+  th, td { padding: 6px 6px; }
+  .cmp-bar { width: 44px; }
+  .ring { gap: 10px; justify-content: space-between; }
+
+  .list .row { flex-wrap: wrap; gap: 2px 10px; }
+  .list .date { min-width: 0; }
+  .list .row > span:not(.date):not(.form):not(.badge) { flex-basis: 100%; }
+  .foot { padding: 14px 12px 22px; }
+}

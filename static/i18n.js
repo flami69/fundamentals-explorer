@@ -4,7 +4,7 @@
   const RO = {
     // shell
     "Fundamentals Explorer": "Explorator Fundamentale",
-    "Search ticker or company (e.g. AAPL, Coca-Cola)": "Caută simbol sau companie (ex. AAPL, Coca-Cola)",
+    "Search ticker or company…": "Caută simbol sau companie…",
     "Loading…": "Se încarcă…",
     "FOOTER": "Date: SEC EDGAR (situații financiare, rapoarte, profil), Yahoo Finance (prețuri, dividende), Wikipedia (descrieri). Indicatorii sunt calculați din rapoartele publicate. Doar pentru cercetare. Nu reprezintă consultanță de investiții.",
     "No matches": "Niciun rezultat",
