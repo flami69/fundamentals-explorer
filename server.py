@@ -13,9 +13,11 @@ Optional env vars:
 """
 import gzip
 import hashlib
+import http.client
 import json
 import os
 import re
+import socket
 import sys
 import threading
 import time
@@ -40,6 +42,46 @@ _backoff = {}  # host -> time until which we don't call it again (after HTTP 429
 
 
 # --------------------------------------------------------------------------- fetching
+def _read_cache(path):
+    """Read a cached JSON file; a broken or half-written file is deleted and treated as missing."""
+    try:
+        with gzip.open(path, "rt") as fh:
+            return json.load(fh)
+    except Exception:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return None
+
+
+def _write_cache(path, data):
+    """Write to a temp file, then rename, so readers never see a half-written file."""
+    tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
+    try:
+        with gzip.open(tmp, "wt") as fh:
+            json.dump(data, fh)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+def _download(url, ua):
+    req = urllib.request.Request(url, headers={
+        "User-Agent": ua or (SEC_UA if "sec.gov" in url else WEB_UA),
+        "Accept-Encoding": "gzip",
+        "Accept": "application/json",
+    })
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        raw = resp.read()
+        if resp.headers.get("Content-Encoding") == "gzip":
+            raw = gzip.decompress(raw)
+    return json.loads(raw.decode("utf-8"))
+
+
 def fetch_json(url, ttl, ua=None):
     """GET a JSON url with memory + disk cache."""
     key = hashlib.sha1(url.encode()).hexdigest()
@@ -49,39 +91,32 @@ def fetch_json(url, ttl, ua=None):
     if hit and now - hit[0] < ttl:
         return hit[1]
     path = os.path.join(CACHE_DIR, key + ".json.gz")
-    if os.path.exists(path) and now - os.path.getmtime(path) < ttl:
-        with gzip.open(path, "rt") as fh:
-            data = json.load(fh)
-        with _lock:
-            _mem[key] = (os.path.getmtime(path), data)
-        return data
+    stale = None
+    if os.path.exists(path):
+        mtime = os.path.getmtime(path)
+        stale = _read_cache(path)
+        if stale is not None and now - mtime < ttl:
+            with _lock:
+                _mem[key] = (mtime, stale)
+            return stale
     host = urllib.parse.urlparse(url).netloc
     if _backoff.get(host, 0) > now:
-        if os.path.exists(path):
-            with gzip.open(path, "rt") as fh:
-                return json.load(fh)
+        if stale is not None:
+            return stale
         raise RuntimeError("%s is rate-limiting requests; retrying in a few minutes" % host)
-    req = urllib.request.Request(url, headers={
-        "User-Agent": ua or (SEC_UA if "sec.gov" in url else WEB_UA),
-        "Accept-Encoding": "gzip",
-        "Accept": "application/json",
-    })
     try:
-        with urllib.request.urlopen(req, timeout=25) as resp:
-            raw = resp.read()
-            if resp.headers.get("Content-Encoding") == "gzip":
-                raw = gzip.decompress(raw)
-        data = json.loads(raw.decode("utf-8"))
+        try:
+            data = _download(url, ua)
+        except (EOFError, ValueError, http.client.IncompleteRead, ConnectionError, socket.timeout):
+            # a cut-off or garbled response: try once more
+            data = _download(url, ua)
     except Exception as exc:
         if getattr(exc, "code", None) == 429:
             _backoff[host] = now + 300
-        # fall back to a stale cache if we have one
-        if os.path.exists(path):
-            with gzip.open(path, "rt") as fh:
-                return json.load(fh)
+        if stale is not None:  # fall back to a stale cache if we have one
+            return stale
         raise
-    with gzip.open(path, "wt") as fh:
-        json.dump(data, fh)
+    _write_cache(path, data)
     with _lock:
         _mem[key] = (now, data)
         if len(_mem) > 200:
