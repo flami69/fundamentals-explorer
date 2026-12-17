@@ -540,6 +540,10 @@ def prices(ticker, rng="5y", interval="1d"):
     closes = res["indicators"]["quote"][0].get("close", []) or []
     adj = (res["indicators"].get("adjclose") or [{}])[0].get("adjclose") or closes
     pts = [[t, round(c, 4)] for t, c in zip(ts, closes) if c is not None]
+    q = res["indicators"]["quote"][0]
+    ohlc = [[t, round(o, 4), round(h, 4), round(lo, 4), round(c, 4)]
+            for t, o, h, lo, c in zip(ts, q.get("open") or [], q.get("high") or [], q.get("low") or [], closes)
+            if None not in (o, h, lo, c)]
     divs = sorted(([int(d["date"]), d["amount"]] for d in (res.get("events", {}).get("dividends") or {}).values()),
                   key=lambda x: x[0])
     splits = sorted(([int(s["date"]), s.get("splitRatio", "")]
@@ -561,6 +565,7 @@ def prices(ticker, rng="5y", interval="1d"):
         "dayLow": meta.get("regularMarketDayLow"),
         "time": meta.get("regularMarketTime"),
         "points": pts,
+        "ohlc": ohlc,
         "dividends": divs,
         "splits": splits,
         "adjFirst": adj[0] if adj else None,

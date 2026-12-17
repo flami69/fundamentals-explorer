@@ -16,6 +16,7 @@
     ticker: null, tab: "overview", data: null, peers: {}, peerList: [],
     finPeriod: "annual", finStmt: "income", finRow: "revenue",
     trendPeriod: "annual", trendMetrics: ["revenue", "netIncome"], priceRange: "1y", priceCache: {},
+    priceStyle: localStorage.getItem("priceStyle") === "candles" ? "candles" : "line",
     compareMetric: "netMargin", reportFilter: "all", reportQuery: "",
   };
 
@@ -376,13 +377,49 @@
     else from = now - ({ "1mo": 31, "6mo": 183, "1y": 366, "5y": 1827, "10y": 3653, max: 1e6 }[range] || 366) * day;
     return pts.filter(p => p[0] >= from);
   }
-  function drawPrice(el, h) {
+  // daily candles for short ranges, weekly for 5 years, monthly for 10 years (keeps each candle readable)
+  function candlesFor(range) {
+    const all = S.data.quote?.ohlc || [], pts = seriesFor(range);
+    if (!all.length || !pts.length) return { candles: [], unit: "day" };
+    const from = pts[0][0], rows = all.filter(c => c[0] >= from);
+    const unit = range === "10y" ? "month" : range === "5y" ? "week" : "day";
+    if (unit === "day") return { candles: rows, unit };
+    const key = ts => {
+      const d = new Date(ts * 1000);
+      if (unit === "month") return d.getUTCFullYear() * 12 + d.getUTCMonth();
+      return Math.floor((ts / 86400 + 3) / 7);  // weeks starting Monday
+    };
+    const out = [];
+    let cur = null, k0 = null;
+    rows.forEach(([ts, o, h, l, c]) => {
+      const k = key(ts);
+      if (k !== k0) { cur = [ts, o, h, l, c]; out.push(cur); k0 = k; }
+      else { cur[2] = Math.max(cur[2], h); cur[3] = Math.min(cur[3], l); cur[4] = c; }
+    });
+    return { candles: out, unit };
+  }
+  function drawPrice(el, h, style) {
     const pts = seriesFor(S.priceRange);
     if (!pts.length) { el.innerHTML = `<div class="muted small" style="padding:40px 10px;text-align:center">${t("Price history unavailable (the price feed refused the request). Fundamentals below are unaffected.")}</div>`; return; }
     const up = pts[pts.length - 1][1] >= pts[0][1];
     const chg = (pts[pts.length - 1][1] / pts[0][1] - 1);
-    Charts.line(el, { series: [{ name: S.ticker, color: up ? C.green : C.red, points: pts }], height: h, area: true, yFmt: v => price(v), yWidth: 50 });
-    el.insertAdjacentHTML("beforeend", `<div class="small ${up ? "up" : "down"}" style="margin-top:4px">${t("{0} over period", (up ? "+" : "") + nf(chg * 100, 2) + "%")}</div>`);
+    let note = "";
+    if (style === "candles" && (S.data.quote?.ohlc || []).length) {
+      const { candles, unit } = candlesFor(S.priceRange);
+      const loc = window.FE_LOCALE || [];
+      const titleFmt = ts => {
+        const d = new Date(ts * 1000);
+        if (unit === "month") return d.toLocaleDateString(loc, { year: "numeric", month: "long" });
+        const s = d.toLocaleDateString(loc, { year: "numeric", month: "short", day: "numeric" });
+        return unit === "week" ? t("Week of {0}", s) : s;
+      };
+      Charts.candles(el, { candles, height: h, yFmt: v => price(v), yWidth: 50, up: C.green, down: C.red, titleFmt,
+        labels: { o: t("Opening"), h: t("High"), l: t("Low"), c: t("Closing") } });
+      note = " · " + t({ day: "Daily candles", week: "Weekly candles", month: "Monthly candles" }[unit]);
+    } else {
+      Charts.line(el, { series: [{ name: S.ticker, color: up ? C.green : C.red, points: pts }], height: h, area: true, yFmt: v => price(v), yWidth: 50 });
+    }
+    el.insertAdjacentHTML("beforeend", `<div class="small ${up ? "up" : "down"}" style="margin-top:4px">${t("{0} over period", (up ? "+" : "") + nf(chg * 100, 2) + "%")}<span class="muted">${note}</span></div>`);
   }
 
   // ---------- profile
@@ -571,7 +608,8 @@
           points: (m[3] ? rat : rows).map((r, i) => [i, r[m[0]] == null ? null : r[m[0]]]) })) });
     });
     const mixed = kinds.length > 1 ? `<div class="note">${t("Mixed units: dashed series use a different unit but share the same axis; chart them separately for an accurate scale.")}</div>` : "";
-    const priceCard = card("Price History", `<div class="toolbar">${rangeSeg(["1mo", "6mo", "ytd", "1y", "5y", "10y"])}</div>` + chart("tr-price", el => drawPrice(el, 260)), "span3");
+    const styleSeg = `<div class="seg" data-act="pricestyle">${[["line", "Line"], ["candles", "Candles"]].map(([k, l]) => `<button data-v="${k}" class="${S.priceStyle === k ? "on" : ""}">${t(l)}</button>`).join("")}</div>`;
+    const priceCard = card("Price History", `<div class="toolbar">${rangeSeg(["1mo", "6mo", "ytd", "1y", "5y", "10y"])}<span class="spacer"></span>${styleSeg}</div>` + chart("tr-price", el => drawPrice(el, 260, S.priceStyle)), "span3");
     return `<div class="grid">${priceCard}<section class="card span3"><h3><span>${t("Fundamental Trends")}</span>
       <div class="seg" data-act="trendperiod">${[["annual", "Annual"], ["quarterly", "Quarterly"]].map(([k, l]) => `<button data-v="${k}" class="${P === k ? "on" : ""}">${t(l)}</button>`).join("")}</div></h3>
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">${chips}</div>${fundChart}${mixed}</section></div>`;
@@ -610,6 +648,7 @@
       const b = e.target.closest("button"); if (!b) return;
       const v = b.dataset.v, act = seg.dataset.act;
       if (act === "range") S.priceRange = v;
+      if (act === "pricestyle") { S.priceStyle = v; try { localStorage.setItem("priceStyle", v); } catch (e) { /* private mode */ } }
       if (act === "stmt") S.finStmt = v;
       if (act === "finperiod") S.finPeriod = v;
       if (act === "trendperiod") S.trendPeriod = v;

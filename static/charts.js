@@ -196,5 +196,67 @@
       <text x="50%" y="54%" text-anchor="middle" dominant-baseline="middle" fill="#dbe2ec" font-size="14" font-weight="650">${value == null ? "—" : label}</text></svg></div>`;
   }
 
-  window.Charts = { line, bars, spark, ring, showTip, hideTip };
+  /* Candlestick chart. opts: { candles:[[ts,o,h,l,c],...], yFmt, height, yWidth, up, down, labels:{o,h,l,c} } */
+  function candles(container, opts) {
+    container.innerHTML = "";
+    container.classList.add("chart");
+    const cs = opts.candles || [];
+    const W = Math.max(container.clientWidth, 260), H = opts.height || 220;
+    const m = { t: 10, r: 12, b: 24, l: opts.yWidth || 56 };
+    if (!cs.length) { container.innerHTML = `<div class="muted small" style="padding:30px;text-align:center">${window.FE_T ? window.FE_T("No data") : "No data"}</div>`; return; }
+    const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, height: H }, container);
+    let ymin = Math.min(...cs.map(c => c[3])), ymax = Math.max(...cs.map(c => c[2]));
+    const pad = (ymax - ymin) * 0.06 || 1;
+    const ticks = niceTicks(ymin - pad, ymax + pad, 4);
+    ymin = ticks[0]; ymax = ticks[ticks.length - 1];
+    const n = cs.length, slot = (W - m.l - m.r) / n;
+    const X = i => m.l + slot * (i + 0.5);
+    const Y = v => m.t + (1 - (v - ymin) / (ymax - ymin)) * (H - m.t - m.b);
+    const yFmt = opts.yFmt || (v => v);
+    const g = el("g", { class: "grid" }, svg), ax = el("g", { class: "axis" }, svg);
+    ticks.forEach(t => {
+      el("line", { x1: m.l, x2: W - m.r, y1: Y(t), y2: Y(t) }, g);
+      el("text", { x: m.l - 6, y: Y(t) + 3.5, "text-anchor": "end" }, ax).textContent = yFmt(t);
+    });
+    const span = cs[n - 1][0] - cs[0][0];
+    const nx = Math.max(2, Math.floor((W - m.l - m.r) / 90));
+    for (let k = 0; k <= nx; k++) {
+      const i = Math.round((k / nx) * (n - 1));
+      el("text", { x: X(i), y: H - 6, "text-anchor": k === 0 ? "start" : k === nx ? "end" : "middle" }, ax).textContent = fmtDate(cs[i][0], span);
+    }
+    const up = opts.up || "#22c55e", down = opts.down || "#f05252";
+    const bw = Math.max(1, Math.min(14, slot * 0.7));
+    // one path per colour keeps the DOM small even with hundreds of candles
+    let wickUp = "", wickDn = "", bodyUp = "", bodyDn = "";
+    cs.forEach((c, i) => {
+      const [, o, h, l, cl] = c, x = X(i), rising = cl >= o;
+      const wick = `M${x.toFixed(1)},${Y(h).toFixed(1)}V${Y(l).toFixed(1)}`;
+      const top = Y(Math.max(o, cl)), bh = Math.max(1, Y(Math.min(o, cl)) - top);
+      const body = `M${(x - bw / 2).toFixed(1)},${top.toFixed(1)}h${bw.toFixed(1)}v${bh.toFixed(1)}h${(-bw).toFixed(1)}Z`;
+      if (rising) { wickUp += wick; bodyUp += body; } else { wickDn += wick; bodyDn += body; }
+    });
+    el("path", { d: wickUp, stroke: up, "stroke-width": 1, fill: "none" }, svg);
+    el("path", { d: wickDn, stroke: down, "stroke-width": 1, fill: "none" }, svg);
+    el("path", { d: bodyUp, fill: up }, svg);
+    el("path", { d: bodyDn, fill: down }, svg);
+    // hover
+    const L = opts.labels || { o: "Open", h: "High", l: "Low", c: "Close" };
+    const cross = el("line", { y1: m.t, y2: H - m.b, stroke: "#3a4760", "stroke-dasharray": "3,3", visibility: "hidden" }, svg);
+    const hit = el("rect", { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: "transparent" }, svg);
+    hit.addEventListener("mousemove", evt => {
+      const r = svg.getBoundingClientRect();
+      const px = ((evt.clientX - r.left) / r.width) * W;
+      const i = Math.max(0, Math.min(n - 1, Math.floor((px - m.l) / slot)));
+      const [ts, o, h, l, cl] = cs[i], col = cl >= o ? up : down;
+      cross.setAttribute("x1", X(i)); cross.setAttribute("x2", X(i)); cross.setAttribute("visibility", "visible");
+      const title = new Date(ts * 1000).toLocaleDateString(window.FE_LOCALE || [], { year: "numeric", month: "short", day: "numeric" });
+      const row = (k, v) => `<div class="r"><span>${k}</span><b>${yFmt(v)}</b></div>`;
+      const chg = o ? ((cl / o - 1) * 100) : 0;
+      showTip(evt, `<div class="t">${opts.titleFmt ? opts.titleFmt(ts) : title}</div>${row(L.o, o)}${row(L.h, h)}${row(L.l, l)}${row(L.c, cl)}
+        <div class="r"><span></span><b style="color:${col}">${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%</b></div>`);
+    });
+    hit.addEventListener("mouseleave", () => { hideTip(); cross.setAttribute("visibility", "hidden"); });
+  }
+
+  window.Charts = { line, bars, spark, ring, candles, showTip, hideTip };
 })();

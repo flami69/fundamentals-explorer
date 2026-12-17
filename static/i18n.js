@@ -148,7 +148,9 @@
     "Pick one or more metrics above.": "Alege unul sau mai mulți indicatori de mai sus.",
     "Mixed units: dashed series use a different unit but share the same axis; chart them separately for an accurate scale.":
       "Unități diferite: seriile punctate au altă unitate, dar folosesc aceeași axă; afișează-le separat pentru o scară corectă.",
-    "Price History": "Istoricul prețului", "Fundamental Trends": "Tendințe fundamentale",
+    "Price History": "Istoricul prețului", "Line": "Linie", "Candles": "Lumânări",
+    "Opening": "Deschidere", "High": "Maxim", "Low": "Minim", "Closing": "Închidere", "Week of {0}": "Săptămâna din {0}",
+    "Daily candles": "lumânări zilnice", "Weekly candles": "lumânări săptămânale", "Monthly candles": "lumânări lunare", "Fundamental Trends": "Tendințe fundamentale",
 
     // reports
     "All": "Toate", "Annual & Quarterly": "Anuale și trimestriale", "Current Reports (8-K)": "Rapoarte curente (8-K)",
